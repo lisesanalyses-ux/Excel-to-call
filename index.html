@@ -3,12 +3,21 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>Rychlé volání a SMS</title>
+<title>Rychlé volání z Excelu / Google Tabulek</title>
+<!-- Knihovna pro čtení Excelu (.xlsx, .xls) i CSV přímo v prohlížeči -->
+<script src="https://sheetjs.com"></script>
 <style>
   body { font-family: Arial, sans-serif; padding: 12px; background: #f4f4f9; margin: 0; }
-  .top-bar { background: #fff; padding: 14px; border-radius: 10px; box-shadow: 0 2px 6px rgba(0,0,0,0.1); margin-bottom: 14px; position: sticky; top: 0; z-index: 10; }
-  .row-inputs { display: flex; gap: 6px; margin-top: 8px; }
-  input[type="file"], input[type="text"] { width: 100%; padding: 9px; margin-top: 6px; box-sizing: border-box; font-size: 15px; border: 1px solid #ccc; border-radius: 6px; }
+  .top-bar { background: #fff; padding: 14px; border-radius: 10px; box-shadow: 0 2px 6px rgba(0,0,0,0.1); margin-bottom: 14px; }
+  .section-title { font-weight: bold; font-size: 14px; color: #333; margin-top: 8px; display: block; }
+  .row-inputs { display: flex; gap: 6px; margin-top: 6px; }
+  input[type="text"] { width: 100%; padding: 9px; margin-top: 6px; box-sizing: border-box; font-size: 15px; border: 1px solid #ccc; border-radius: 6px; }
+  
+  /* Vlastní velké tlačítko pro výběr souboru (funguje spolehlivě na Androidu) */
+  .file-btn { display: block; width: 100%; padding: 12px; margin-top: 6px; background: #222; color: #fff; text-align: center; border-radius: 6px; font-weight: bold; font-size: 15px; cursor: pointer; box-sizing: border-box; }
+  input[type="file"] { display: none; }
+  
+  .btn-url { width: 100%; padding: 10px; margin-top: 6px; background: #0066cc; color: #fff; border: none; border-radius: 6px; font-size: 14px; font-weight: bold; cursor: pointer; }
   .card { background: #fff; padding: 14px; margin-bottom: 10px; border-radius: 10px; box-shadow: 0 1px 3px rgba(0,0,0,0.1); display: flex; flex-direction: column; gap: 10px; }
   .card.called { background: #e8f5e9; border-left: 5px solid #28a745; }
   .info { word-break: break-word; }
@@ -18,84 +27,184 @@
   .btn { flex: 1; text-decoration: none; padding: 11px; border-radius: 8px; font-weight: bold; font-size: 15px; text-align: center; color: white; }
   .btn-call { background: #28a745; }
   .btn-sms { background: #007bff; }
+  #status { font-size: 13px; color: #28a745; font-weight: bold; margin-top: 6px; text-align: center; }
+  .sheet-tabs { display: flex; gap: 6px; overflow-x: auto; margin-top: 8px; padding-bottom: 4px; }
+  .tab-btn { padding: 6px 12px; border: 1px solid #ccc; background: #eee; border-radius: 15px; font-size: 13px; white-space: nowrap; cursor: pointer; }
+  .tab-btn.active { background: #222; color: #fff; border-color: #222; }
 </style>
 </head>
 <body>
 
 <div class="top-bar">
-  <strong>1. Nahraj CSV tabulku:</strong>
-  <input type="file" id="csvFile" accept=".csv">
-  
+  <span class="section-title">1. Nahraj Excel (.xlsx, .xls) nebo CSV:</span>
+  <label for="fileInput" class="file-btn">📂 Vybrat soubor z mobilu</label>
+  <input type="file" id="fileInput">
+
+  <div id="sheetTabs" class="sheet-tabs"></div>
+
+  <span class="section-title" style="margin-top: 12px;">Nebo vlož odkaz na Google Tabulku (sdílenou):</span>
+  <input type="text" id="sheetUrl" placeholder="https://google.com...">
+  <button class="btn-url" onclick="loadFromGoogleUrl()">🔄 Načíst z odkazu Google Tabulek</button>
+
+  <div id="status"></div>
+
+  <hr style="margin: 12px 0; border: 0; border-top: 1px solid #eee;">
   <div class="row-inputs">
-    <input type="text" id="myName" placeholder="Tvé jméno (např. Jana)">
-    <input type="text" id="meetDate" placeholder="Termín (např. čt 10.12. v 10:00)">
+    <input type="text" id="myName" placeholder="Tvé jméno">
+    <input type="text" id="meetDate" placeholder="Termín (čt 10.12. 10:00)">
   </div>
-  <input type="text" id="meetLink" placeholder="Odkaz na Google Meet (https://google.com...)">
+  <input type="text" id="meetLink" placeholder="Odkaz na Google Meet">
   <input type="text" id="searchInput" placeholder="🔍 Hledat firmu nebo číslo..." onkeyup="filterCards()">
 </div>
 
 <div id="list"></div>
 
 <script>
-// Uložení zadaných údajů v prohlížeči, ať je nemusíš psát znovu
-['myName', 'meetDate', 'meetLink'].forEach(id => {
+let currentWorkbook = null;
+
+// Obnovení uložených nastavení
+['myName', 'meetDate', 'meetLink', 'sheetUrl'].forEach(id => {
   const el = document.getElementById(id);
   el.value = localStorage.getItem(id) || '';
   el.addEventListener('input', () => localStorage.setItem(id, el.value));
 });
 
-document.getElementById('csvFile').addEventListener('change', function(e) {
+// 1. Nahrání souboru (Excel i CSV)
+document.getElementById('fileInput').addEventListener('change', function(e) {
   const file = e.target.files[0];
   if (!file) return;
+  document.getElementById('status').innerText = "⏳ Načítám " + file.name + "...";
+  
   const reader = new FileReader();
-  reader.onload = function(event) { parseCSV(event.target.result); };
-  reader.readAsText(file, 'UTF-8');
+  reader.onload = function(event) {
+    try {
+      const data = new Uint8Array(event.target.result);
+      currentWorkbook = XLSX.read(data, { type: 'array' });
+      renderTabs();
+      loadSheet(currentWorkbook.SheetNames[0]);
+      document.getElementById('status').innerText = "✅ Načteno: " + file.name;
+    } catch (err) {
+      document.getElementById('status').innerText = "❌ Nepodařilo se přečíst soubor.";
+    }
+  };
+  reader.readAsArrayBuffer(file);
 });
 
-function parseCSV(text) {
+// Přepínání listů (záložek) v Excelu
+function renderTabs() {
+  const tabsDiv = document.getElementById('sheetTabs');
+  tabsDiv.innerHTML = '';
+  if (!currentWorkbook || currentWorkbook.SheetNames.length <= 1) return;
+
+  currentWorkbook.SheetNames.forEach((name, idx) => {
+    const btn = document.createElement('button');
+    btn.className = 'tab-btn' + (idx === 0 ? ' active' : '');
+    btn.innerText = name;
+    btn.onclick = () => {
+      document.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active'));
+      btn.classList.add('active');
+      loadSheet(name);
+    };
+    tabsDiv.appendChild(btn);
+  });
+}
+
+function loadSheet(sheetName) {
+  const worksheet = currentWorkbook.Sheets[sheetName];
+  const rows = XLSX.utils.sheet_to_json(worksheet, { header: 1, defval: '' });
+  renderRows(rows);
+}
+
+// 2. Načtení přímo z odkazu Google Tabulek (převede běžný odkaz na export CSV)
+async function loadFromGoogleUrl() {
+  let url = document.getElementById('sheetUrl').value.trim();
+  const status = document.getElementById('status');
+  if (!url) {
+    status.innerText = "⚠️ Vlož nejdříve odkaz na tabulku.";
+    return;
+  }
+
+  // Automatický převod běžného odkazu Google Sheets na CSV export
+  const match = url.match(/\/d\/([a-zA-Z0-9-_]+)/);
+  if (match && !url.includes('output=csv') && !url.includes('format=csv')) {
+    url = `https://google.com{match[1]}/export?format=csv`;
+  }
+
+  status.innerText = "⏳ Stahuji z Google Tabulek...";
+  try {
+    const res = await fetch(url);
+    if (!res.ok) throw new Error();
+    const arrayBuffer = await res.arrayBuffer();
+    currentWorkbook = XLSX.read(new Uint8Array(arrayBuffer), { type: 'array' });
+    document.getElementById('sheetTabs').innerHTML = '';
+    loadSheet(currentWorkbook.SheetNames[0]);
+    status.innerText = "✅ Načteno z Google Tabulek";
+  } catch (e) {
+    status.innerText = "❌ Nelze načíst. V Google Tabulkách nastav Sdílet -> Kdokoli s odkazem (Čtenář).";
+  }
+}
+
+// Vykreslení karet s tlačítky
+function renderRows(rows) {
   const list = document.getElementById('list');
   list.innerHTML = '';
-  const lines = text.split(/\r?\n/);
+  const calledList = JSON.parse(localStorage.getItem('calledPhones') || '[]');
+  let count = 0;
 
-  lines.forEach(line => {
-    if (!line.trim()) return;
-    const cols = line.split(/,(?=(?:(?:[^"]*"){2})*[^"]*$)|;(?=(?:(?:[^"]*"){2})*[^"]*$)/).map(c => c.replace(/^"|"$/g, '').trim());
+  rows.forEach(cols => {
+    if (!Array.isArray(cols) || cols.length === 0) return;
     
     let phone = '';
-    let name = cols[0] || 'Bez názvu';
+    let name = String(cols[0] || '').trim() || 'Bez názvu';
     let note = '';
 
     cols.forEach((col, i) => {
-      const digits = col.replace(/\s+/g, '').replace(/^(\+420|00420)/, '');
+      const val = String(col || '').trim();
+      const digits = val.replace(/\s+/g, '').replace(/^(\+420|00420)/, '');
       if (/^\d{9}$/.test(digits) && !phone) {
         phone = digits;
-      } else if (i > 0 && col && col !== 'Not found' && !col.startsWith('http')) {
-        note += (note ? ' | ' : '') + col;
+      } else if (i > 0 && val && val !== 'Not found' && !val.startsWith('http')) {
+        note += (note ? ' | ' : '') + val;
       }
     });
 
     if (phone) {
+      count++;
+      const isCalled = calledList.includes(phone);
       const card = document.createElement('div');
-      card.className = 'card';
+      card.className = 'card' + (isCalled ? ' called' : '');
       card.innerHTML = `
         <div class="info">
           <div class="name">${name}</div>
           <div class="note">📱 ${phone}${note ? ' • ' + note : ''}</div>
         </div>
         <div class="actions">
-          <a href="tel:+420${phone}" class="btn btn-call" onclick="this.closest('.card').classList.add('called')">📞 Volat</a>
+          <a href="tel:+420${phone}" class="btn btn-call" onclick="markCalled(this, '${phone}')">📞 Volat</a>
           <a href="#" class="btn btn-sms" onclick="sendSMS(event, '${phone}')">💬 Potvrdit SMS</a>
         </div>
       `;
       list.appendChild(card);
     }
   });
+
+  if (count === 0) {
+    document.getElementById('status').innerText = "⚠️ V tomto listu nebyla nalezena žádná 9místná telefonní čísla.";
+  }
+}
+
+function markCalled(btn, phone) {
+  btn.closest('.card').classList.add('called');
+  const calledList = JSON.parse(localStorage.getItem('calledPhones') || '[]');
+  if (!calledList.includes(phone)) {
+    calledList.push(phone);
+    localStorage.setItem('calledPhones', JSON.stringify(calledList));
+  }
 }
 
 function sendSMS(e, phone) {
   e.preventDefault();
-  const myName = document.getElementById('myName').value.trim() || 'tým SullaWeb';
-  const meetDate = document.getElementById('meetDate').value.trim() || '[doplň termín]';
+  const myName = document.getElementById('myName').value.trim() || 'tym SullaWeb';
+  const meetDate = document.getElementById('meetDate').value.trim() || '[dopln termin]';
   const meetLink = document.getElementById('meetLink').value.trim() || '[odkaz na Google Meet]';
   
   const msg = `Dobry den, potvrzuji nasi kratkou 15min online schuzku ohledne webu na miru dne ${meetDate}. Odkaz pro pripojeni: ${meetLink}. S pozdravem ${myName}, SullaWeb.cz`;
