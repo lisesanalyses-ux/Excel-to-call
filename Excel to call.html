@@ -1,0 +1,114 @@
+<!DOCTYPE html>
+<html lang="cs">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Rychlé volání a SMS</title>
+<style>
+  body { font-family: Arial, sans-serif; padding: 12px; background: #f4f4f9; margin: 0; }
+  .top-bar { background: #fff; padding: 14px; border-radius: 10px; box-shadow: 0 2px 6px rgba(0,0,0,0.1); margin-bottom: 14px; position: sticky; top: 0; z-index: 10; }
+  .row-inputs { display: flex; gap: 6px; margin-top: 8px; }
+  input[type="file"], input[type="text"] { width: 100%; padding: 9px; margin-top: 6px; box-sizing: border-box; font-size: 15px; border: 1px solid #ccc; border-radius: 6px; }
+  .card { background: #fff; padding: 14px; margin-bottom: 10px; border-radius: 10px; box-shadow: 0 1px 3px rgba(0,0,0,0.1); display: flex; flex-direction: column; gap: 10px; }
+  .card.called { background: #e8f5e9; border-left: 5px solid #28a745; }
+  .info { word-break: break-word; }
+  .name { font-weight: bold; font-size: 16px; margin-bottom: 4px; color: #222; }
+  .note { font-size: 13px; color: #555; }
+  .actions { display: flex; gap: 8px; }
+  .btn { flex: 1; text-decoration: none; padding: 11px; border-radius: 8px; font-weight: bold; font-size: 15px; text-align: center; color: white; }
+  .btn-call { background: #28a745; }
+  .btn-sms { background: #007bff; }
+</style>
+</head>
+<body>
+
+<div class="top-bar">
+  <strong>1. Nahraj CSV tabulku:</strong>
+  <input type="file" id="csvFile" accept=".csv">
+  
+  <div class="row-inputs">
+    <input type="text" id="myName" placeholder="Tvé jméno (např. Jana)">
+    <input type="text" id="meetDate" placeholder="Termín (např. čt 10.12. v 10:00)">
+  </div>
+  <input type="text" id="meetLink" placeholder="Odkaz na Google Meet (https://google.com...)">
+  <input type="text" id="searchInput" placeholder="🔍 Hledat firmu nebo číslo..." onkeyup="filterCards()">
+</div>
+
+<div id="list"></div>
+
+<script>
+// Uložení zadaných údajů v prohlížeči, ať je nemusíš psát znovu
+['myName', 'meetDate', 'meetLink'].forEach(id => {
+  const el = document.getElementById(id);
+  el.value = localStorage.getItem(id) || '';
+  el.addEventListener('input', () => localStorage.setItem(id, el.value));
+});
+
+document.getElementById('csvFile').addEventListener('change', function(e) {
+  const file = e.target.files[0];
+  if (!file) return;
+  const reader = new FileReader();
+  reader.onload = function(event) { parseCSV(event.target.result); };
+  reader.readAsText(file, 'UTF-8');
+});
+
+function parseCSV(text) {
+  const list = document.getElementById('list');
+  list.innerHTML = '';
+  const lines = text.split(/\r?\n/);
+
+  lines.forEach(line => {
+    if (!line.trim()) return;
+    const cols = line.split(/,(?=(?:(?:[^"]*"){2})*[^"]*$)|;(?=(?:(?:[^"]*"){2})*[^"]*$)/).map(c => c.replace(/^"|"$/g, '').trim());
+    
+    let phone = '';
+    let name = cols[0] || 'Bez názvu';
+    let note = '';
+
+    cols.forEach((col, i) => {
+      const digits = col.replace(/\s+/g, '').replace(/^(\+420|00420)/, '');
+      if (/^\d{9}$/.test(digits) && !phone) {
+        phone = digits;
+      } else if (i > 0 && col && col !== 'Not found' && !col.startsWith('http')) {
+        note += (note ? ' | ' : '') + col;
+      }
+    });
+
+    if (phone) {
+      const card = document.createElement('div');
+      card.className = 'card';
+      card.innerHTML = `
+        <div class="info">
+          <div class="name">${name}</div>
+          <div class="note">📱 ${phone}${note ? ' • ' + note : ''}</div>
+        </div>
+        <div class="actions">
+          <a href="tel:+420${phone}" class="btn btn-call" onclick="this.closest('.card').classList.add('called')">📞 Volat</a>
+          <a href="#" class="btn btn-sms" onclick="sendSMS(event, '${phone}')">💬 Potvrdit SMS</a>
+        </div>
+      `;
+      list.appendChild(card);
+    }
+  });
+}
+
+function sendSMS(e, phone) {
+  e.preventDefault();
+  const myName = document.getElementById('myName').value.trim() || 'tým SullaWeb';
+  const meetDate = document.getElementById('meetDate').value.trim() || '[doplň termín]';
+  const meetLink = document.getElementById('meetLink').value.trim() || '[odkaz na Google Meet]';
+  
+  const msg = `Dobry den, potvrzuji nasi kratkou 15min online schuzku ohledne webu na miru dne ${meetDate}. Odkaz pro pripojeni: ${meetLink}. S pozdravem ${myName}, SullaWeb.cz`;
+  window.location.href = `sms:+420${phone}?body=${encodeURIComponent(msg)}`;
+}
+
+function filterCards() {
+  const query = document.getElementById('searchInput').value.toLowerCase();
+  document.querySelectorAll('.card').forEach(card => {
+    card.style.display = card.innerText.toLowerCase().includes(query) ? 'flex' : 'none';
+  });
+}
+</script>
+
+</body>
+</html>
